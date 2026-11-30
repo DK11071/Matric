@@ -51,7 +51,9 @@ export type SelectionResult = {
   createdAt: string;
 };
 
-export type SelectionSummary = Pick<SelectionResult, "id" | "title" | "createdAt">;
+export type SelectionStatus = "draft" | "running" | "complete" | "failed";
+
+export type SelectionSummary = Pick<SelectionResult, "id" | "title" | "createdAt"> & { status: SelectionStatus };
 
 export const BRIEF_MIN = 20;
 export const BRIEF_MAX = 4000;

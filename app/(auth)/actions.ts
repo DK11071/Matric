@@ -1,10 +1,16 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { logIn, signUp } from "@/lib/auth";
+import { AuthError, logIn, signUp } from "@/lib/auth";
+import { databaseConfigured } from "@/lib/db";
 import { checkEmail, PASSWORD_MAX, PASSWORD_MIN, safeReturnPath, text, type FormState } from "@/lib/forms";
-import { NotConnectedError } from "@/lib/integrations";
+import { notConnectedMessage } from "@/lib/integrations";
 import { getPlan } from "@/lib/plans";
+
+function authFailure(error: unknown, values: Record<string, string>): FormState {
+  if (!(error instanceof AuthError)) throw error;
+  return error.field ? { fields: { [error.field]: error.message }, values } : { error: error.message, values };
+}
 
 export async function signUpAction(_prev: FormState, formData: FormData): Promise<FormState> {
   const name = text(formData, "name");
@@ -24,12 +30,12 @@ export async function signUpAction(_prev: FormState, formData: FormData): Promis
     fields.password = `Use no more than ${PASSWORD_MAX} characters.`;
   }
   if (Object.keys(fields).length > 0) return { fields, values };
+  if (!databaseConfigured()) return { error: notConnectedMessage("auth"), values };
 
   try {
-    await signUp({ name, email, password: password as string, plan: plan.id });
+    await signUp({ name, email, password: password as string });
   } catch (error) {
-    if (error instanceof NotConnectedError) return { error: error.userMessage, values };
-    throw error;
+    return authFailure(error, values);
   }
   // Paid plans continue to checkout from the account page.
   redirect(plan.paid ? `/account?checkout=${plan.id}` : "/dashboard");
@@ -46,12 +52,12 @@ export async function logInAction(_prev: FormState, formData: FormData): Promise
   if (emailError) fields.email = emailError;
   if (typeof password !== "string" || !password) fields.password = "Enter your password.";
   if (Object.keys(fields).length > 0) return { fields, values };
+  if (!databaseConfigured()) return { error: notConnectedMessage("auth"), values };
 
   try {
     await logIn({ email, password: password as string });
   } catch (error) {
-    if (error instanceof NotConnectedError) return { error: error.userMessage, values };
-    throw error;
+    return authFailure(error, values);
   }
   redirect(next);
 }

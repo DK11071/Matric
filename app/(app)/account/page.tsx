@@ -3,7 +3,7 @@ import { NotConnectedNotice } from "@/components/NotConnectedNotice";
 import { PlanCard } from "@/components/PlanCard";
 import { ProfileForm } from "@/components/ProfileForm";
 import { UpgradeButton } from "@/components/UpgradeButton";
-import { requireUser } from "@/lib/auth";
+import { hasPaidAccess, requireUser } from "@/lib/auth";
 import { getPlan, PLANS } from "@/lib/plans";
 
 export const metadata: Metadata = { title: "Account settings" };
@@ -36,7 +36,11 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
 
       <div className="panel">
         <h2>Plan and billing</h2>
-        <p className="label">{current ? `Current plan: ${current.name}` : "No plan loaded"}</p>
+        <p className="label">
+          {current
+            ? `Current plan: ${current.name}${user && hasPaidAccess(user) ? " · paid access" : ""}`
+            : "No plan loaded"}
+        </p>
         <div className="tiers" style={{ marginTop: 8 }}>
           {PLANS.map((plan) => {
             const isCurrent = plan.id === current?.id;
@@ -45,7 +49,8 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
               action = <p className="label" style={{ marginTop: 22 }}>Your current plan</p>;
             } else if (plan.paid) {
               const highlight = chosen ? chosen.id === plan.id : plan.featured;
-              action = <UpgradeButton plan={plan.id} label={`Upgrade to ${plan.name}`} primary={highlight} />;
+              const verb = user && hasPaidAccess(user) ? "Switch to" : "Upgrade to";
+              action = <UpgradeButton plan={plan.id} label={`${verb} ${plan.name}`} primary={highlight} />;
             }
             return <PlanCard key={plan.id} plan={plan} action={action} />;
           })}

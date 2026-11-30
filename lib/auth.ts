@@ -1,12 +1,42 @@
+import { betterAuth } from "better-auth";
+import { isAPIError } from "better-auth/api";
+import { nextCookies } from "better-auth/next-js";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { NotConnectedError } from "@/lib/integrations";
+import { authOptions } from "@/lib/auth-options";
+import { databaseConfigured, pool } from "@/lib/db";
 import type { PlanId } from "@/lib/plans";
+
+const vercelHosts = [
+  process.env.VERCEL_URL,
+  process.env.VERCEL_BRANCH_URL,
+  process.env.VERCEL_PROJECT_PRODUCTION_URL,
+].filter((host): host is string => Boolean(host));
+
+export const auth = betterAuth({
+  ...authOptions(pool),
+  secret: process.env.BETTER_AUTH_SECRET,
+  baseURL: {
+    // Only this deployment's own hosts; never a wildcard such as *.vercel.app.
+    allowedHosts: ["localhost:3000", ...vercelHosts],
+    fallback:
+      process.env.BETTER_AUTH_URL ??
+      (process.env.VERCEL_PROJECT_PRODUCTION_URL
+        ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+        : "http://localhost:3000"),
+  },
+  // Lets server actions set and clear the session cookie.
+  plugins: [nextCookies()],
+});
+
+export type SubscriptionStatus = "active" | "trialing" | "past_due" | "canceled" | "incomplete";
 
 export type User = {
   id: string;
   email: string;
   name: string | null;
   plan: PlanId;
+  subscriptionStatus: SubscriptionStatus;
 };
 
 export type AuthState =
@@ -14,15 +44,34 @@ export type AuthState =
   | { status: "signed-out" }
   | { status: "signed-in"; user: User };
 
+/** True when the user's plan is paid and the subscription is in good standing. */
+export function hasPaidAccess(user: User): boolean {
+  return user.plan !== "student" && (user.subscriptionStatus === "active" || user.subscriptionStatus === "trialing");
+}
+
+async function loadUser(session: { id: string; email: string; name: string }): Promise<User> {
+  const { rows } = await pool.query<{ plan: PlanId; status: SubscriptionStatus }>(
+    "SELECT plan, status FROM subscription WHERE user_id = $1",
+    [session.id],
+  );
+  return {
+    id: session.id,
+    email: session.email,
+    name: session.name || null,
+    plan: rows[0]?.plan ?? "student",
+    subscriptionStatus: rows[0]?.status ?? "active",
+  };
+}
+
 /**
- * Reads the current session.
- *
- * Neon integration: replace the body with a real session lookup and return
- * "signed-out" or "signed-in". "not-connected" exists only so pages can say
- * plainly that accounts aren't set up; it never grants access to data.
+ * Reads the current session from the request cookies. "not-connected" means
+ * the database or auth secret isn't configured; it never grants access to data.
  */
 export async function getAuthState(): Promise<AuthState> {
-  return { status: "not-connected" };
+  if (!databaseConfigured()) return { status: "not-connected" };
+  const session = await auth.api.getSession({ headers: await headers() });
+  if (!session) return { status: "signed-out" };
+  return { status: "signed-in", user: await loadUser(session.user) };
 }
 
 /**
@@ -37,23 +86,64 @@ export async function requireUser(returnTo: string): Promise<AuthState> {
   return state;
 }
 
-export type SignUpInput = { name: string; email: string; password: string; plan: PlanId };
-export type LogInInput = { email: string; password: string };
-export type ProfileInput = { name: string; email: string };
+/** A failure the person can fix, with the form field it belongs to when there is one. */
+export class AuthError extends Error {
+  readonly field?: "name" | "email" | "password";
 
-// Neon integration: implement these against the auth provider.
-export async function signUp(_input: SignUpInput): Promise<User> {
-  throw new NotConnectedError("auth");
+  constructor(message: string, field?: AuthError["field"]) {
+    super(message);
+    this.name = "AuthError";
+    this.field = field;
+  }
 }
 
-export async function logIn(_input: LogInInput): Promise<User> {
-  throw new NotConnectedError("auth");
+function toAuthError(error: unknown): never {
+  if (isAPIError(error)) {
+    const code = String(error.body?.code ?? "");
+    if (code.startsWith("USER_ALREADY_EXISTS")) {
+      throw new AuthError("An account with this email already exists. Log in instead.", "email");
+    }
+    if (code === "INVALID_EMAIL_OR_PASSWORD") throw new AuthError("Email or password is incorrect.");
+    if (code === "PASSWORD_TOO_SHORT" || code === "PASSWORD_TOO_LONG") {
+      throw new AuthError(error.body?.message ?? "Choose a different password.", "password");
+    }
+    if (error.statusCode === 429) throw new AuthError("Too many attempts. Wait a minute and try again.");
+  }
+  throw error;
+}
+
+export type SignUpInput = { name: string; email: string; password: string };
+export type LogInInput = { email: string; password: string };
+export type ProfileInput = { name: string };
+
+export async function signUp(input: SignUpInput): Promise<void> {
+  try {
+    const result = await auth.api.signUpEmail({ body: input, headers: await headers() });
+    // Everyone starts on the free plan; paid plans change only through checkout.
+    await pool.query("INSERT INTO subscription (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING", [
+      result.user.id,
+    ]);
+  } catch (error) {
+    toAuthError(error);
+  }
+}
+
+export async function logIn(input: LogInInput): Promise<void> {
+  try {
+    await auth.api.signInEmail({ body: input, headers: await headers() });
+  } catch (error) {
+    toAuthError(error);
+  }
 }
 
 export async function logOut(): Promise<void> {
-  throw new NotConnectedError("auth");
+  await auth.api.signOut({ headers: await headers() });
 }
 
-export async function updateProfile(_userId: string, _input: ProfileInput): Promise<User> {
-  throw new NotConnectedError("auth");
+export async function updateProfile(input: ProfileInput): Promise<void> {
+  try {
+    await auth.api.updateUser({ body: { name: input.name }, headers: await headers() });
+  } catch (error) {
+    toAuthError(error);
+  }
 }

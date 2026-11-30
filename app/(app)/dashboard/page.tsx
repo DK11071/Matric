@@ -3,11 +3,19 @@ import Link from "next/link";
 import { NotConnectedNotice } from "@/components/NotConnectedNotice";
 import { requireUser } from "@/lib/auth";
 import { getPlan } from "@/lib/plans";
+import type { SelectionStatus } from "@/lib/selection-input";
 import { listSelections } from "@/lib/selections";
 
 export const metadata: Metadata = { title: "Dashboard" };
 
 const dateFormat = new Intl.DateTimeFormat("en-US", { dateStyle: "medium" });
+
+const STATUS_LABELS: Record<SelectionStatus, string> = {
+  draft: "Draft",
+  running: "Running",
+  complete: "Complete",
+  failed: "Failed",
+};
 
 export default async function DashboardPage() {
   const state = await requireUser("/dashboard");
@@ -19,7 +27,7 @@ export default async function DashboardPage() {
     <>
       <div className="page-head">
         <div>
-          <h1>{user?.name ? `Welcome back, ${user.name}` : "Dashboard"}</h1>
+          <h1>{user?.name ? `Welcome, ${user.name}` : "Dashboard"}</h1>
           <p>Your material selections and plan.</p>
         </div>
         <Link className="btn" href="/selections/new">New selection</Link>
@@ -45,7 +53,9 @@ export default async function DashboardPage() {
               {selections.map((selection) => (
                 <div className="plan-line" key={selection.id}>
                   <span>{selection.title}</span>
-                  <span className="label">{dateFormat.format(new Date(selection.createdAt))}</span>
+                  <span className="label">
+                    {STATUS_LABELS[selection.status]} · {dateFormat.format(new Date(selection.createdAt))}
+                  </span>
                 </div>
               ))}
             </div>

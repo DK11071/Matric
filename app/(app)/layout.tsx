@@ -4,6 +4,9 @@ import { SiteFooter } from "@/components/SiteFooter";
 import { getAuthState } from "@/lib/auth";
 import { logOutAction } from "./actions";
 
+// Account pages depend on the visitor's session, so never prerender or cache them.
+export const dynamic = "force-dynamic";
+
 /** Shared frame for account pages. Each page checks access itself with requireUser. */
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const state = await getAuthState();

@@ -7,7 +7,7 @@ import type { FormState } from "@/lib/forms";
 
 export function ProfileForm({ name, email }: { name: string; email: string }) {
   const [state, action, pending] = useActionState<FormState, FormData>(updateProfileAction, {});
-  const values = state.values ?? { name, email };
+  const values = state.values ?? { name };
 
   return (
     <form className="form" action={action} noValidate>
@@ -18,9 +18,9 @@ export function ProfileForm({ name, email }: { name: string; email: string }) {
           id="email"
           label="Email"
           type="email"
-          autoComplete="email"
-          defaultValue={values.email}
-          error={state.fields?.email}
+          value={email}
+          readOnly
+          hint="Your email is your login and can't be changed here."
         />
       </div>
       <div className="form-actions">

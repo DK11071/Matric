@@ -6,12 +6,30 @@ Next.js (App Router, TypeScript), deployed on Vercel.
 
 ## Run it locally
 
+1. Copy `.env.example` to `.env.local` and fill in `DATABASE_URL` (a Neon `dev` branch),
+   `BETTER_AUTH_SECRET` and `DEMO_ACCOUNT_PASSWORD`.
+2. Install, migrate and start:
+
 ```bash
 npm install
+npm run db:migrate
 npm run dev
 ```
 
-Then open http://localhost:3000. `npm run build` makes a production build.
+Then open http://localhost:3000.
+
+## Database and accounts
+
+- **Auth:** [Better Auth](https://www.better-auth.com) with email and password, stored in Neon.
+  Passwords are hashed (scrypt); sessions live in the `session` table behind an HTTP-only cookie.
+- **Tables:** Better Auth owns `user`, `session`, `account` and `verification`.
+  Matric adds `subscription` (plan and payment status) and `selection_project`
+  (saved briefs and results); see `db/migrations/`.
+- **Migrations:** `npm run build` runs `npm run db:migrate` first, so every Vercel
+  deployment migrates the Neon branch it's connected to (production, or the preview's
+  own branch). New SQL goes in a new numbered file in `db/migrations/`.
+- **Demo account:** the same script creates or updates `demo@demo.com` with a verified
+  email and the Team plan. Its password comes from `DEMO_ACCOUNT_PASSWORD`.
 
 ## Routes
 
@@ -28,17 +46,8 @@ Then open http://localhost:3000. `npm run build` makes a production build.
 ## Integrations still to build
 
 Nothing below is faked. Until an integration is built, its entry point throws
-`NotConnectedError` (`lib/integrations.ts`), and the pages and API routes show a
-plain "isn't switched on yet" message. Environment variables are listed in
-`.env.example`.
-
-**Neon PostgreSQL authentication** (`lib/auth.ts`)
-- `getAuthState()` returns `"not-connected"` today. Make it return `"signed-out"` or
-  `"signed-in"` from the real session. Pages behind `requireUser()` then redirect
-  signed-out visitors to `/login`.
-- Implement `signUp`, `logIn`, `logOut` and `updateProfile`, and `listSelections` in
-  `lib/selections.ts`. The forms and server actions already validate input.
-- Show account data only when the state is `"signed-in"`.
+`NotConnectedError` (`lib/integrations.ts`), and the app shows a plain "isn't
+switched on yet" message. Briefs are already saved to the database as drafts.
 
 **Server-side AI** (`lib/selections.ts`)
 - Implement `runSelection()`. Keep the API key in a server-only environment
