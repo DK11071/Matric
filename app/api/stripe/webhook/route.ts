@@ -13,11 +13,19 @@ export async function POST(request: Request) {
   const signature = request.headers.get("stripe-signature");
   if (!signature) return NextResponse.json({ error: "Missing signature." }, { status: 400 });
 
+  let stripe: Stripe;
+  try {
+    stripe = getStripe();
+  } catch (error) {
+    console.error("Stripe isn't configured; rejecting webhook:", (error as Error).message);
+    return NextResponse.json({ error: "Stripe not configured." }, { status: 503 });
+  }
+
   // The signature covers the exact raw body, so read it before any parsing.
   const payload = await request.text();
   let event: Stripe.Event;
   try {
-    event = await getStripe().webhooks.constructEventAsync(payload, signature, secret);
+    event = await stripe.webhooks.constructEventAsync(payload, signature, secret);
   } catch {
     return NextResponse.json({ error: "Invalid signature." }, { status: 400 });
   }
