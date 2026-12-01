@@ -547,3 +547,13 @@ ul.plain li.unavailable { color: var(--muted); }
   .print-locked .report { display: none; }
   .print-locked .print-locked-note { display: block; }
 }
+
+/* Policy pages */
+.policy { max-width: 760px; padding-top: 40px; padding-bottom: 72px; }
+.policy h1 { font-size: clamp(30px, 4vw, 40px); margin: 0 0 6px; }
+.policy h2 { font-size: 20px; margin: 32px 0 8px; }
+.policy p, .policy li { font-size: 16px; }
+.policy a { color: var(--accent); }
+.footer-links { display: flex; gap: 16px; flex-wrap: wrap; }
+.footer-links a { color: var(--muted); text-decoration: none; }
+.footer-links a:hover { color: var(--ink); }

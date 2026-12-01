@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useActionState } from "react";
 import { signUpAction } from "@/app/(auth)/actions";
 import { Field } from "@/components/Field";
@@ -46,6 +47,10 @@ export function SignUpForm({ plan }: { plan: Plan }) {
       <button className="btn block" type="submit" disabled={pending}>
         {pending ? "Creating account…" : plan.paid ? "Create account and continue" : "Create account"}
       </button>
+      <p className="hint">
+        By creating an account you agree to the <Link href="/terms">terms of service</Link> and{" "}
+        <Link href="/privacy">privacy policy</Link>.
+      </p>
     </form>
   );
 }
