@@ -9,7 +9,8 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "db:migrate": "tsx scripts/migrate.ts",
-    "usage:report": "tsx scripts/usage-report.ts"
+    "usage:report": "tsx scripts/usage-report.ts",
+    "stripe:check": "tsx scripts/stripe-check.ts"
   },
   "engines": {
     "node": ">=20.9.0"
