@@ -418,7 +418,7 @@ a.project-link:hover span:first-child { color: var(--accent); }
 .delete-form { margin-top: 40px; }
 .link-button { background: none; border: 0; padding: 0; color: var(--danger); text-decoration: underline; cursor: pointer; font-size: 14px; }
 .report-meta { margin-top: 16px; }
-.print-only { display: none; }
+.print-only, .print-brief { display: none; }
 
 .report-section { border-top: 1px solid var(--rule); padding: 32px 0 8px; }
 .report-section h2 { font-size: 24px; margin: 0 0 12px; letter-spacing: -0.015em; }
@@ -512,7 +512,7 @@ table.props tbody tr:first-child td { background: transparent; }
 /* Printable report */
 @media print {
   :root { --paper: #fff; --panel: #fff; --ink: #000; --muted: #444; --rule: #ccc; --accent-soft: #f6eee8; }
-  header, footer, .no-print, .chart-controls, .brief-panel > summary { display: none !important; }
+  body > header, body > footer, .no-print, .chart-controls, .brief-panel { display: none !important; }
   .print-only { display: block; }
   body { font-size: 11pt; background: #fff; }
   .app-main { padding: 0; }
@@ -521,7 +521,12 @@ table.props tbody tr:first-child td { background: transparent; }
   .chart-block, .material-card, .index-card, .framing > div { box-shadow: none; }
   .cards { grid-template-columns: 1fr 1fr; }
   .table-scroll { overflow: visible; }
-  .compare { min-width: 0; font-size: 9pt; }
+  .compare { min-width: 0; width: 100%; font-size: 8pt; }
+  .compare th, .compare td, .compare td.num, .compare th.num { padding: 4px 6px 4px 0; white-space: normal; }
+  .compare .badge { margin-left: 0; }
+  .print-brief { display: block; border: 1px solid var(--rule); border-radius: 4px; padding: 10px 12px; margin: 12px 0 0; }
+  .print-brief p { margin: 0 0 6px; white-space: pre-wrap; }
+  .material-card header { margin-bottom: 8px; }
   a { text-decoration: none; }
 }
 

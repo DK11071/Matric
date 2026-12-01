@@ -45,6 +45,16 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
         </div>
       </div>
 
+      <section className="print-brief" aria-hidden="true">
+        <p className="label">Design brief</p>
+        <p>{project.input.brief}</p>
+        {details.map((key) => (
+          <p key={key} className="hint">
+            {DETAIL_FIELDS[key].label}: {project.input.details[key]}
+          </p>
+        ))}
+      </section>
+
       <details className="panel brief-panel" open={project.status !== "complete"}>
         <summary>Design brief</summary>
         <p className="brief-text">{project.input.brief}</p>
