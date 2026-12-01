@@ -9,3 +9,6 @@ next-env.d.ts
 # Local secrets. Commit .env.example only.
 .env
 .env*.local
+
+# Local Claude Code preview settings (machine-specific paths)
+.claude/launch.json

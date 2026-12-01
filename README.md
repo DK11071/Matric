@@ -2,12 +2,28 @@
 
 AI-powered materials selection for engineering students and designers. Built by Drew Keyser.
 
-Next.js (App Router, TypeScript), deployed on Vercel.
+**Live at https://matric-seven.vercel.app** since November 30, 2026, with live Stripe payments.
+
+Next.js (App Router, TypeScript) on Vercel, Neon PostgreSQL, Better Auth, the Anthropic API and Stripe.
+
+## Environments
+
+| | Local | Preview (`saas-foundation`) | Production (`main`) |
+| --- | --- | --- | --- |
+| URL | http://localhost:3000 | matric-git-saas-foundation-mat-f552.vercel.app (Vercel login required) | https://matric-seven.vercel.app |
+| Database | Neon `dev` branch | Neon preview branch per deployment | Neon production branch |
+| Stripe | Test mode | Test mode | **Live** |
+| Webhook | `stripe listen` | Test endpoint with Vercel bypass parameter | Live endpoint |
+| Deploys | — | Every push to `saas-foundation` | Every push to `main` |
+
+Every push to `main` redeploys production and runs migrations, even for documentation-only
+changes. Work on `saas-foundation`, check the preview, then fast-forward `main`.
 
 ## Run it locally
 
 1. Copy `.env.example` to `.env.local` and fill in `DATABASE_URL` (a Neon `dev` branch),
-   `BETTER_AUTH_SECRET` and `DEMO_ACCOUNT_PASSWORD`.
+   `BETTER_AUTH_SECRET`, `DEMO_ACCOUNT_PASSWORD`, `ANTHROPIC_API_KEY`, and Stripe **test-mode**
+   values. Never put live Stripe keys in `.env.local`.
 2. Install, migrate and start:
 
 ```bash
@@ -60,8 +76,8 @@ Then open http://localhost:3000.
   ranking from the property ranges, applies screening limits, and flags values outside
   physically plausible bounds as likely unit errors. Units are fixed per property in
   `lib/analysis/properties.ts`.
-- **Limits:** one running analysis per user, 5 per 10 minutes, 25 a month on the free plan
-  and 300 on paid plans (`lib/selections.ts`).
+- **Limits:** see [Plans, limits and billing](#plans-limits-and-billing); enforced in
+  `lib/selections.ts` before any API call.
 - Property values are AI estimates of typical ranges, not certified data, and reports say so.
 
 ## Plans, limits and billing
@@ -98,35 +114,55 @@ stripe listen --api-key "$STRIPE_SECRET_KEY" --forward-to localhost:3000/api/str
 
 Put the printed signing secret in `.env.local` as `STRIPE_WEBHOOK_SECRET`.
 
-### Going live (not enabled)
+## Production operations
 
-Each step is manual. Live payments stay off until step 8.
+### Launch record (November 30, 2026)
 
-1. **Activate the Stripe account** for live payments: business details, bank account,
-   statement descriptor and support contact (Stripe dashboard > Settings > Business).
-2. **Public policies.** Stripe expects a live business site to show terms of service, a privacy
-   policy, a refund or cancellation policy and a contact method. Add these before taking money.
-3. **Live prices and portal.** In live mode, create Matric Designer ($19.00 USD monthly) and
-   Matric Team ($49.00 USD monthly), and save the customer portal settings (cancel at period end,
-   update payment methods). Team stays unpurchasable in the app.
-4. **Failed payments.** Live mode > Settings > Billing > Revenue recovery: when retries are
-   exhausted, **cancel the subscription** or **mark it unpaid**. Both remove paid access. Never
-   "leave it past due", which would keep access indefinitely.
-5. **Live webhook.** Add an endpoint for `https://<production domain>/api/stripe/webhook` with
-   these events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `customer.subscription.paused`, `customer.subscription.resumed`, `invoice.paid`, `invoice.payment_failed`, `invoice.payment_action_required`.
-   Production is public, so no Vercel bypass parameter is needed.
-6. **Vercel Production variables** (Production only, Sensitive): live `STRIPE_SECRET_KEY`, the live
-   endpoint's `STRIPE_WEBHOOK_SECRET`, live `STRIPE_PRICE_DESIGNER` and `STRIPE_PRICE_TEAM`.
-   Confirm `ANTHROPIC_API_KEY`, `BETTER_AUTH_SECRET`, `DEMO_ACCOUNT_PASSWORD` and the Neon
-   `DATABASE_URL` variables are set for Production too.
-7. **Back up production data:** in Neon, create a branch of the production branch (e.g.
-   `pre-launch`) so it can be restored. The first production build runs every migration and
-   creates the demo account.
-8. **Approve and deploy:** set `STRIPE_LIVE_PAYMENTS_APPROVED=true` for Production, then merge
-   `saas-foundation` into `main`. This replaces the page at the production URL.
-9. **Verify:** demo login and one analysis; sign up; one real Designer purchase with your own
-   card, confirm access and the webhook, then cancel and refund it in the Stripe dashboard.
+Completed and verified: Stripe account activated; terms, privacy, refunds and contact pages
+published; live Designer ($19) and Team ($49) prices; customer portal (update cards, invoices,
+cancel at period end; no plan switching); failed payments cancel or mark unpaid after retries;
+live webhook with the 12 events below; restricted live key passed `npm run stripe:check`;
+Production variables set including `STRIPE_LIVE_PAYMENTS_APPROVED=true`; Neon
+`pre-launch-backup` branch; `saas-foundation` fast-forwarded into `main`. Production checks
+passed: sign-up and login, demo login, analysis and report, live Designer purchase and access,
+billing portal, cancellation and refund.
 
-**Rollback:** Vercel > Deployments > previous production deployment > Instant Rollback. To stop
-taking payments without a redeploy of code, remove `STRIPE_LIVE_PAYMENTS_APPROVED` and redeploy;
-checkout then refuses live keys.
+Webhook events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
+`checkout.session.async_payment_failed`, `checkout.session.expired`,
+`customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`,
+`customer.subscription.paused`, `customer.subscription.resumed`, `invoice.paid`,
+`invoice.payment_failed`, `invoice.payment_action_required`.
+
+### Production variables (Vercel, Production only)
+
+`DATABASE_URL`, `DATABASE_URL_UNPOOLED` (Neon integration), `BETTER_AUTH_SECRET` (separate from
+Preview), `DEMO_ACCOUNT_PASSWORD`, `ANTHROPIC_API_KEY`, `STRIPE_SECRET_KEY` (restricted live key),
+`STRIPE_WEBHOOK_SECRET` (live endpoint), `STRIPE_PRICE_DESIGNER`, `STRIPE_PRICE_TEAM`,
+`STRIPE_LIVE_PAYMENTS_APPROVED=true`, `SUPPORT_EMAIL`. Optional: `ANTHROPIC_MODEL`,
+`MATRIC_LIMIT_*`. Variable changes take effect on the next deployment.
+
+### Runbook
+
+- **Stop taking payments:** remove `STRIPE_LIVE_PAYMENTS_APPROVED` in Vercel and redeploy.
+  Checkout then refuses the live key; everything else keeps working.
+- **Roll back the site:** Vercel > Deployments > a previous production deployment > Instant
+  Rollback. Migrations only add tables and columns, so older code still runs.
+- **Restore data:** Neon branch `pre-launch-backup` holds production as it was before launch.
+- **Refunds:** Stripe dashboard > Payments > the payment > Refund. Cancelling only stops renewal.
+- **Rotate a Stripe key:** create a new restricted key from the same template, check it with
+  `STRIPE_SECRET_KEY="$(pbpaste)" STRIPE_PRICE_DESIGNER=… STRIPE_PRICE_TEAM=… npm run stripe:check`,
+  update Vercel, redeploy, then delete the old key.
+- **Webhook health:** Stripe > Developers > Webhooks > production endpoint. Failed deliveries
+  are retried by Stripe; after fixing a cause, they sync on the next attempt.
+- **API cost:** `npm run usage:report 30` against the production `DATABASE_URL` (run locally with
+  it exported in your shell, not saved to `.env.local`).
+- **Limits:** change `MATRIC_LIMIT_*` in Vercel and redeploy; update `lib/plans.ts` copy to match.
+- **Policies:** edit the pages under `app/(site)/` and bump `policiesUpdated` in `lib/site.ts`.
+
+### Known limitations
+
+- Team is not purchasable; shared projects, libraries and seats aren't built.
+- Student eligibility (school email) isn't verified.
+- No self-service account deletion or data export; handled by email via `SUPPORT_EMAIL`.
+- Matric sends no email itself (receipts come from Stripe if enabled there).
+- Material properties are AI estimates of typical ranges, labelled as such in every report.
