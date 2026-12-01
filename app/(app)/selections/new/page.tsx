@@ -3,7 +3,7 @@ import { NotConnectedNotice } from "@/components/NotConnectedNotice";
 import { SelectionForm } from "@/components/SelectionForm";
 import { requireUser } from "@/lib/auth";
 
-export const metadata: Metadata = { title: "New selection" };
+export const metadata: Metadata = { title: "New analysis" };
 
 export default async function NewSelectionPage() {
   const state = await requireUser("/selections/new");
@@ -12,8 +12,11 @@ export default async function NewSelectionPage() {
     <>
       <div className="page-head">
         <div>
-          <h1>New material selection</h1>
-          <p>Describe the part in plain language. Matric turns it into constraints and ranks candidate materials.</p>
+          <h1>New materials analysis</h1>
+          <p>
+            Describe the part in plain language. Matric frames it with the Ashby method, derives a performance index and
+            ranks four to six candidate materials.
+          </p>
         </div>
       </div>
 

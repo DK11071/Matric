@@ -1,34 +1,185 @@
-import type { User } from "@/lib/auth";
+import { hasPaidAccess, type User } from "@/lib/auth";
+import type { Analysis } from "@/lib/analysis/schema";
 import { pool } from "@/lib/db";
-import { NotConnectedError } from "@/lib/integrations";
-import type { SelectionInput, SelectionResult, SelectionSummary } from "@/lib/selection-input";
+import type { SelectionInput, SelectionStatus, SelectionSummary } from "@/lib/selection-input";
 
 // Every query below is scoped to the signed-in user's id.
 
-export async function listSelections(user: User): Promise<SelectionSummary[]> {
-  const { rows } = await pool.query<{ id: string; title: string; status: SelectionSummary["status"]; created_at: Date }>(
-    `SELECT id, title, status, created_at FROM selection_project
-     WHERE user_id = $1 ORDER BY created_at DESC LIMIT 50`,
-    [user.id],
-  );
-  return rows.map((row) => ({ id: row.id, title: row.title, status: row.status, createdAt: row.created_at.toISOString() }));
+/** Analyses per rolling window, and per calendar month by plan. */
+export const LIMITS = {
+  burst: { count: 5, minutes: 10 },
+  monthly: { free: 25, paid: 300 },
+  /** A run older than this is treated as abandoned. */
+  staleRunMinutes: 6,
+};
+
+export type Project = {
+  id: string;
+  title: string;
+  status: SelectionStatus;
+  input: SelectionInput;
+  analysis: Analysis | null;
+  error: string | null;
+  model: string | null;
+  createdAt: string;
+  completedAt: string | null;
+};
+
+type ProjectRow = {
+  id: string;
+  title: string;
+  brief: string;
+  inputs: { details?: SelectionInput["details"]; desiredProperties?: SelectionInput["desiredProperties"] };
+  status: SelectionStatus;
+  result: Analysis | null;
+  error: string | null;
+  model: string | null;
+  started_at: Date | null;
+  created_at: Date;
+  completed_at: Date | null;
+};
+
+function toProject(row: ProjectRow): Project {
+  const stale =
+    row.status === "running" &&
+    (!row.started_at || Date.now() - row.started_at.getTime() > LIMITS.staleRunMinutes * 60_000);
+  return {
+    id: row.id,
+    title: row.title,
+    status: stale ? "failed" : row.status,
+    input: {
+      title: row.title,
+      brief: row.brief,
+      details: row.inputs.details ?? {},
+      desiredProperties: row.inputs.desiredProperties ?? [],
+    },
+    analysis: row.result,
+    error: stale ? "The analysis didn't finish. Run it again." : row.error,
+    model: row.model,
+    createdAt: row.created_at.toISOString(),
+    completedAt: row.completed_at?.toISOString() ?? null,
+  };
 }
 
-/** Saves the brief as a draft project owned by the user. */
-export async function saveSelectionDraft(input: SelectionInput, user: User): Promise<SelectionSummary> {
-  const { rows } = await pool.query<{ id: string; created_at: Date }>(
-    `INSERT INTO selection_project (user_id, title, brief, priorities, process, quantity)
-     VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, created_at`,
-    [user.id, input.title, input.brief, input.priorities, input.process, input.quantity],
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export async function listSelections(user: User): Promise<SelectionSummary[]> {
+  const { rows } = await pool.query<ProjectRow>(
+    `SELECT * FROM selection_project WHERE user_id = $1 ORDER BY created_at DESC LIMIT 100`,
+    [user.id],
   );
-  return { id: rows[0].id, title: input.title, status: "draft", createdAt: rows[0].created_at.toISOString() };
+  return rows.map(toProject).map((p) => ({ id: p.id, title: p.title, status: p.status, createdAt: p.createdAt }));
+}
+
+/** Returns the project only if it belongs to the user. */
+export async function getProject(user: User, id: string): Promise<Project | null> {
+  if (!UUID.test(id)) return null;
+  const { rows } = await pool.query<ProjectRow>(`SELECT * FROM selection_project WHERE id = $1 AND user_id = $2`, [
+    id,
+    user.id,
+  ]);
+  return rows[0] ? toProject(rows[0]) : null;
+}
+
+export class LimitError extends Error {
+  readonly status = 429;
 }
 
 /**
- * AI integration: call the model from here (server only, key from the
- * environment), validate its output against SelectionResult, and store it in
- * selection_project.result for this user's project.
+ * Checks the user's limits and marks a run as started, atomically per user.
+ * Creates a project when projectId is omitted; otherwise restarts that project.
  */
-export async function runSelection(_projectId: string, _input: SelectionInput, _user: User): Promise<SelectionResult> {
-  throw new NotConnectedError("ai");
+export async function startRun(user: User, input: SelectionInput, projectId?: string): Promise<string> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    // Serialises concurrent requests from the same user.
+    await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [user.id]);
+
+    const { rows } = await client.query<{ running: number; burst: number; month: number }>(
+      `SELECT
+         count(*) FILTER (WHERE status = 'running' AND started_at > now() - make_interval(mins => $2))::int AS running,
+         count(*) FILTER (WHERE started_at > now() - make_interval(mins => $3))::int AS burst,
+         count(*) FILTER (WHERE started_at >= date_trunc('month', now()))::int AS month
+       FROM selection_project WHERE user_id = $1`,
+      [user.id, LIMITS.staleRunMinutes, LIMITS.burst.minutes],
+    );
+    const usage = rows[0];
+    const monthly = hasPaidAccess(user) ? LIMITS.monthly.paid : LIMITS.monthly.free;
+    if (usage.running > 0) throw new LimitError("An analysis is already running. Wait for it to finish.");
+    if (usage.burst >= LIMITS.burst.count) {
+      throw new LimitError(`You can run ${LIMITS.burst.count} analyses every ${LIMITS.burst.minutes} minutes. Try again shortly.`);
+    }
+    if (usage.month >= monthly) {
+      throw new LimitError(
+        hasPaidAccess(user)
+          ? `You've reached ${monthly} analyses this month.`
+          : `The Student plan includes ${monthly} analyses a month. Upgrade for more.`,
+      );
+    }
+
+    const inputs = JSON.stringify({ details: input.details, desiredProperties: input.desiredProperties });
+    let id: string;
+    if (projectId) {
+      const updated = await client.query<{ id: string }>(
+        `UPDATE selection_project
+         SET status = 'running', error = NULL, started_at = now(), updated_at = now()
+         WHERE id = $1 AND user_id = $2 RETURNING id`,
+        [projectId, user.id],
+      );
+      if (!updated.rows[0]) throw new Error("Project not found.");
+      id = updated.rows[0].id;
+    } else {
+      const inserted = await client.query<{ id: string }>(
+        `INSERT INTO selection_project (user_id, title, brief, inputs, status, started_at)
+         VALUES ($1, $2, $3, $4, 'running', now()) RETURNING id`,
+        [user.id, input.title || "Untitled analysis", input.brief, inputs],
+      );
+      id = inserted.rows[0].id;
+    }
+    await client.query("COMMIT");
+    return id;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export async function completeRun(
+  user: User,
+  id: string,
+  result: { analysis: Analysis; model: string; usage: object; keepTitle: boolean },
+): Promise<void> {
+  await pool.query(
+    `UPDATE selection_project
+     SET status = 'complete', result = $3, model = $4, usage = $5, error = NULL,
+         title = CASE WHEN $6 THEN title ELSE $7 END,
+         completed_at = now(), updated_at = now()
+     WHERE id = $1 AND user_id = $2`,
+    [id, user.id, JSON.stringify(result.analysis), result.model, JSON.stringify(result.usage), result.keepTitle, result.analysis.title.slice(0, 120)],
+  );
+}
+
+export async function failRun(user: User, id: string, message: string): Promise<void> {
+  await pool.query(
+    `UPDATE selection_project SET status = 'failed', error = $3, updated_at = now() WHERE id = $1 AND user_id = $2`,
+    [id, user.id, message],
+  );
+}
+
+export async function renameProject(user: User, id: string, title: string): Promise<boolean> {
+  if (!UUID.test(id)) return false;
+  const { rowCount } = await pool.query(
+    `UPDATE selection_project SET title = $3, updated_at = now() WHERE id = $1 AND user_id = $2`,
+    [id, user.id, title],
+  );
+  return rowCount === 1;
+}
+
+export async function deleteProject(user: User, id: string): Promise<boolean> {
+  if (!UUID.test(id)) return false;
+  const { rowCount } = await pool.query(`DELETE FROM selection_project WHERE id = $1 AND user_id = $2`, [id, user.id]);
+  return rowCount === 1;
 }

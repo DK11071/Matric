@@ -1,16 +1,27 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { BRIEF_MAX, BRIEF_MIN, PRIORITIES, PROCESSES, QUANTITIES, TITLE_MAX } from "@/lib/selection-input";
+import {
+  BRIEF_MAX,
+  BRIEF_MIN,
+  DESIRED_PROPERTIES,
+  DETAIL_FIELDS,
+  DETAIL_KEYS,
+  DETAIL_MAX,
+  TITLE_MAX,
+} from "@/lib/selection-input";
 
-type Status = { error?: string; fields?: Record<string, string> };
+type Status = { error?: string; fields?: Record<string, string>; projectId?: string };
 
 export function SelectionForm() {
   const router = useRouter();
   const [pending, setPending] = useState(false);
+  const [elapsed, setElapsed] = useState(0);
   const [status, setStatus] = useState<Status>({});
-  const errorRef = useRef<HTMLParagraphElement>(null);
+  const [briefLength, setBriefLength] = useState(0);
+  const errorRef = useRef<HTMLDivElement>(null);
 
   // The message sits above a long form, so bring it into view when it appears.
   useEffect(() => {
@@ -19,9 +30,17 @@ export function SelectionForm() {
     errorRef.current?.focus({ preventScroll: true });
   }, [status.error]);
 
+  useEffect(() => {
+    if (!pending) return;
+    setElapsed(0);
+    const timer = setInterval(() => setElapsed((s) => s + 1), 1000);
+    return () => clearInterval(timer);
+  }, [pending]);
+
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
+    const details = Object.fromEntries(DETAIL_KEYS.map((key) => [key, String(data.get(key) ?? "")]));
     setPending(true);
     setStatus({});
 
@@ -32,9 +51,8 @@ export function SelectionForm() {
         body: JSON.stringify({
           title: data.get("title"),
           brief: data.get("brief"),
-          priorities: data.getAll("priorities"),
-          process: data.get("process"),
-          quantity: data.get("quantity"),
+          details,
+          desiredProperties: data.getAll("desiredProperties"),
         }),
       });
       if (response.status === 401) {
@@ -43,14 +61,17 @@ export function SelectionForm() {
       }
       const body = await response.json().catch(() => ({}));
       if (!response.ok) {
-        setStatus({ error: body.error ?? "Something went wrong. Please try again.", fields: body.fields });
+        setStatus({
+          error: body.error ?? "Something went wrong. Please try again.",
+          fields: body.fields,
+          projectId: body.id,
+        });
+        setPending(false);
         return;
       }
-      router.push("/dashboard");
-      router.refresh();
+      router.push(`/selections/${body.id}`);
     } catch {
       setStatus({ error: "Couldn't reach Matric. Check your connection and try again." });
-    } finally {
       setPending(false);
     }
   }
@@ -60,91 +81,107 @@ export function SelectionForm() {
   const invalid = (name: string) => (status.fields?.[name] ? true : undefined);
 
   return (
-    <form className="form" onSubmit={handleSubmit} noValidate>
+    <form className="form" onSubmit={handleSubmit} noValidate aria-busy={pending}>
       {status.error && (
-        <p className="form-error" role="alert" tabIndex={-1} ref={errorRef}>
+        <div className="form-error" role="alert" tabIndex={-1} ref={errorRef}>
           {status.error}
-        </p>
+          {status.projectId && (
+            <>
+              {" "}
+              <Link href={`/selections/${status.projectId}`}>Your brief was saved, and you can run it again from its page.</Link>
+            </>
+          )}
+        </div>
       )}
 
-      <div className="field">
-        <label htmlFor="title">Part name</label>
-        <input
-          id="title"
-          name="title"
-          className="input"
-          maxLength={TITLE_MAX}
-          placeholder="e.g. Bicycle frame"
-          required
-          aria-invalid={invalid("title")}
-          aria-describedby={status.fields?.title ? "title-error" : undefined}
-        />
-        {fieldError("title")}
-      </div>
-
-      <div className="field">
-        <label htmlFor="brief">What does the part have to do?</label>
-        <p className="hint" id="brief-hint">
-          Describe its job, the loads it carries, where it's used and anything it must not do.
-        </p>
-        <textarea
-          id="brief"
-          name="brief"
-          className="input"
-          minLength={BRIEF_MIN}
-          maxLength={BRIEF_MAX}
-          required
-          placeholder="It has to be stiff and as light as possible, and I care about cost and fatigue life."
-          aria-invalid={invalid("brief")}
-          aria-describedby={status.fields?.brief ? "brief-hint brief-error" : "brief-hint"}
-        />
-        {fieldError("brief")}
-      </div>
-
-      <fieldset className="field">
-        <legend>Priorities</legend>
-        <div className="checks">
-          {Object.entries(PRIORITIES).map(([value, label]) => (
-            <label className="check" key={value}>
-              <input type="checkbox" name="priorities" value={value} /> {label}
-            </label>
-          ))}
+      <fieldset className="workspace-fields" disabled={pending}>
+        <div className="field">
+          <label htmlFor="brief">Design brief</label>
+          <p className="hint" id="brief-hint">
+            Describe the part in plain language: what it does, the loads, where it&apos;s used, and what matters most.
+            The fields below are optional.
+          </p>
+          <textarea
+            id="brief"
+            name="brief"
+            className="input brief"
+            minLength={BRIEF_MIN}
+            maxLength={BRIEF_MAX}
+            required
+            onChange={(e) => setBriefLength(e.target.value.trim().length)}
+            placeholder="I'm designing a road bicycle frame. It has to be stiff and as light as possible, survive years of cyclic loading, and stay affordable for a small workshop."
+            aria-invalid={invalid("brief")}
+            aria-describedby={status.fields?.brief ? "brief-hint brief-error" : "brief-hint"}
+          />
+          <p className="hint counter" aria-live="polite">
+            {briefLength < BRIEF_MIN ? `${BRIEF_MIN - briefLength} more characters needed` : `${briefLength} / ${BRIEF_MAX}`}
+          </p>
+          {fieldError("brief")}
         </div>
-        {fieldError("priorities")}
+
+        <details className="optional">
+          <summary>Add engineering details (optional)</summary>
+          <div className="detail-grid">
+            {DETAIL_KEYS.map((key) => (
+              <div className="field" key={key}>
+                <label htmlFor={key}>{DETAIL_FIELDS[key].label}</label>
+                <input
+                  id={key}
+                  name={key}
+                  className="input"
+                  maxLength={DETAIL_MAX}
+                  placeholder={DETAIL_FIELDS[key].placeholder}
+                  aria-invalid={invalid(key)}
+                />
+                {fieldError(key)}
+              </div>
+            ))}
+          </div>
+        </details>
+
+        <fieldset className="field">
+          <legend>Desired material properties</legend>
+          <div className="checks">
+            {Object.entries(DESIRED_PROPERTIES).map(([value, label]) => (
+              <label className="check" key={value}>
+                <input type="checkbox" name="desiredProperties" value={value} /> {label}
+              </label>
+            ))}
+          </div>
+          {fieldError("desiredProperties")}
+        </fieldset>
+
+        <div className="field">
+          <label htmlFor="title">Project name (optional)</label>
+          <input
+            id="title"
+            name="title"
+            className="input"
+            maxLength={TITLE_MAX}
+            placeholder="Matric will suggest one"
+            aria-invalid={invalid("title")}
+          />
+          {fieldError("title")}
+        </div>
       </fieldset>
 
-      <div className="row">
-        <div className="field">
-          <label htmlFor="process">Manufacturing process</label>
-          <select id="process" name="process" className="input" defaultValue="any" aria-invalid={invalid("process")}>
-            {Object.entries(PROCESSES).map(([value, label]) => (
-              <option key={value} value={value}>{label}</option>
-            ))}
-          </select>
-          {fieldError("process")}
+      {pending ? (
+        <div className="running" role="status" aria-live="polite">
+          <span className="spinner" aria-hidden="true" />
+          <div>
+            <strong>Analysing your brief… {elapsed}s</strong>
+            <p className="hint">
+              Matric is framing the problem, deriving a performance index and shortlisting materials. This usually
+              takes one to two minutes. Keep this page open.
+            </p>
+          </div>
         </div>
-        <div className="field">
-          <label htmlFor="quantity">Production quantity</label>
-          <select
-            id="quantity"
-            name="quantity"
-            className="input"
-            defaultValue="prototype"
-            aria-invalid={invalid("quantity")}
-          >
-            {Object.entries(QUANTITIES).map(([value, label]) => (
-              <option key={value} value={value}>{label}</option>
-            ))}
-          </select>
-          {fieldError("quantity")}
+      ) : (
+        <div className="form-actions">
+          <button className="btn" type="submit">Run analysis</button>
+          <p className="hint">Results are saved to your projects automatically.</p>
         </div>
-      </div>
-
-      <div className="form-actions">
-        <button className="btn" type="submit" disabled={pending}>
-          {pending ? "Running selection…" : "Run selection"}
-        </button>
-      </div>
+      )}
     </form>
   );
 }

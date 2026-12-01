@@ -117,7 +117,7 @@ export default function HomePage() {
               and fatigue life.”
             </p>
             <div className="table-scroll">
-              <table>
+              <table className="example-table">
                 <thead>
                   <tr>
                     <th scope="col">Material</th>

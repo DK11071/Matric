@@ -30,7 +30,7 @@ export default async function DashboardPage() {
           <h1>{user?.name ? `Welcome, ${user.name}` : "Dashboard"}</h1>
           <p>Your material selections and plan.</p>
         </div>
-        <Link className="btn" href="/selections/new">New selection</Link>
+        <Link className="btn" href="/selections/new">New analysis</Link>
       </div>
 
       {!user && (
@@ -41,22 +41,22 @@ export default async function DashboardPage() {
 
       <div className="panels">
         <div className="panel">
-          <h2>Your selections</h2>
+          <h2>Your projects</h2>
           <p className="label">Newest first</p>
           {selections.length === 0 ? (
             <div className="empty">
-              <p>No selections yet. Describe a part to get your first ranked shortlist.</p>
-              <Link className="btn ghost small" href="/selections/new">Start a selection</Link>
+              <p>No projects yet. Describe a part to get your first ranked shortlist.</p>
+              <Link className="btn ghost small" href="/selections/new">Start an analysis</Link>
             </div>
           ) : (
             <div>
               {selections.map((selection) => (
-                <div className="plan-line" key={selection.id}>
+                <Link className="plan-line project-link" key={selection.id} href={`/selections/${selection.id}`}>
                   <span>{selection.title}</span>
                   <span className="label">
                     {STATUS_LABELS[selection.status]} · {dateFormat.format(new Date(selection.createdAt))}
                   </span>
-                </div>
+                </Link>
               ))}
             </div>
           )}
