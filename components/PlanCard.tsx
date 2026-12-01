@@ -10,7 +10,10 @@ export function PlanCard({ plan, action }: { plan: Plan; action?: React.ReactNod
       </p>
       <ul>
         {plan.features.map((feature) => (
-          <li key={feature}>{feature}</li>
+          <li key={feature.text} className={feature.available === false ? "unavailable" : undefined}>
+            {feature.text}
+            {feature.available === false && <span className="soon">Not available yet</span>}
+          </li>
         ))}
       </ul>
       {action}

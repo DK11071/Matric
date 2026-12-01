@@ -31,7 +31,7 @@ export function SignUpForm({ plan }: { plan: Plan }) {
         required
         defaultValue={values.email}
         error={state.fields?.email}
-        hint={plan.id === "student" ? "Use your school email for the Student plan." : undefined}
+        hint={plan.id === "student" ? "The Student plan is meant for a school email. Matric doesn't verify it yet." : undefined}
       />
       <Field
         id="password"

@@ -10,7 +10,8 @@ export const metadata: Metadata = { title: "Sign up" };
 export default async function SignUpPage({ searchParams }: { searchParams: Promise<{ plan?: string }> }) {
   if ((await getAuthState()).status === "signed-in") redirect("/dashboard");
   const { plan: planId } = await searchParams;
-  const plan = getPlan(planId) ?? getPlan("student")!;
+  const requested = getPlan(planId);
+  const plan = requested?.purchasable ? requested : getPlan("student")!;
 
   return (
     <div className="auth">

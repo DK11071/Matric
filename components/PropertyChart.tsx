@@ -19,6 +19,8 @@ type Props = {
   indexGoal: "maximize" | "minimize";
   indexUnit: string;
   reference?: string;
+  /** Paid plans can switch axes; free plans see the index axes only. */
+  interactive?: boolean;
 };
 
 const W = 640;
@@ -63,7 +65,7 @@ function axisLabel(key: PropertyKey) {
   return `${p.label}, ${p.symbol} (${p.unit})`;
 }
 
-export function PropertyChart({ candidates, indexTerms, indexGoal, indexUnit, reference }: Props) {
+export function PropertyChart({ candidates, indexTerms, indexGoal, indexUnit, reference, interactive = true }: Props) {
   // Axes can show any property at least two candidates have.
   const available = useMemo(() => {
     const counts = new Map<PropertyKey, number>();
@@ -132,7 +134,7 @@ export function PropertyChart({ candidates, indexTerms, indexGoal, indexUnit, re
 
   return (
     <div className="chart-block">
-      <div className="chart-controls">
+      {interactive && <div className="chart-controls">
         <label>
           <span className="label">X axis</span>
           <select className="input" value={xKey} onChange={(e) => setXKey(e.target.value as PropertyKey)}>
@@ -149,7 +151,7 @@ export function PropertyChart({ candidates, indexTerms, indexGoal, indexUnit, re
             ))}
           </select>
         </label>
-      </div>
+      </div>}
 
       <div className="chart-frame">
         <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${axisLabel(yKey)} against ${axisLabel(xKey)} for ${plotted.length} candidate materials`}>

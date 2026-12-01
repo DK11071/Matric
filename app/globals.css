@@ -524,3 +524,21 @@ table.props tbody tr:first-child td { background: transparent; }
   .compare { min-width: 0; font-size: 9pt; }
   a { text-decoration: none; }
 }
+
+/* Plans and usage */
+.tier li.unavailable { color: var(--muted); }
+.soon { display: inline-block; margin-left: 8px; font-family: var(--mono); font-size: 11px; padding: 0 6px; border: 1px solid var(--rule); border-radius: 3px; color: var(--muted); white-space: nowrap; }
+ul.plain li.unavailable { color: var(--muted); }
+.btn:disabled { cursor: not-allowed; }
+.usage { margin: 14px 0; }
+.usage-row { display: flex; justify-content: space-between; font-size: 15px; margin-bottom: 6px; }
+.meter { height: 8px; border-radius: 4px; background: var(--notice-soft); border: 1px solid var(--rule); overflow: hidden; }
+.meter span { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
+.usage .hint { margin: 8px 0 0; }
+.locked { border: 1px dashed var(--rule); border-radius: 6px; padding: 14px 16px; color: var(--muted); font-size: 15px; margin: 12px 0; }
+.locked a { color: var(--accent); }
+.print-locked-note { display: none; }
+@media print {
+  .print-locked .report { display: none; }
+  .print-locked .print-locked-note { display: block; }
+}

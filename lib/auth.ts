@@ -5,6 +5,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { authOptions } from "@/lib/auth-options";
 import { databaseConfigured, pool } from "@/lib/db";
+import { demoEmail } from "@/lib/limits";
 import type { PlanId } from "@/lib/plans";
 
 const vercelHosts = [
@@ -29,7 +30,15 @@ export const auth = betterAuth({
   plugins: [nextCookies()],
 });
 
-export type SubscriptionStatus = "active" | "trialing" | "past_due" | "canceled" | "incomplete";
+export type SubscriptionStatus =
+  | "active"
+  | "trialing"
+  | "past_due"
+  | "canceled"
+  | "incomplete"
+  | "incomplete_expired"
+  | "unpaid"
+  | "paused";
 
 export type User = {
   id: string;
@@ -37,6 +46,12 @@ export type User = {
   name: string | null;
   plan: PlanId;
   subscriptionStatus: SubscriptionStatus;
+  /** Set from the database by webhook sync; never from the browser. */
+  cancelAtPeriodEnd: boolean;
+  currentPeriodEnd: string | null;
+  hasBillingAccount: boolean;
+  /** The shared assignment demo login: Team access for demonstration, billing disabled. */
+  isDemo: boolean;
 };
 
 export type AuthState =
@@ -44,22 +59,45 @@ export type AuthState =
   | { status: "signed-out" }
   | { status: "signed-in"; user: User };
 
-/** True when the user's plan is paid and the subscription is in good standing. */
-export function hasPaidAccess(user: User): boolean {
-  return user.plan !== "student" && (user.subscriptionStatus === "active" || user.subscriptionStatus === "trialing");
+/**
+ * True when the user's plan is paid and the subscription is in good standing.
+ * past_due keeps access while Stripe retries the payment; unpaid, canceled,
+ * incomplete and expired subscriptions don't.
+ */
+export function hasPaidAccess(user: Pick<User, "plan" | "subscriptionStatus">): boolean {
+  return (
+    user.plan !== "student" &&
+    (user.subscriptionStatus === "active" || user.subscriptionStatus === "trialing" || user.subscriptionStatus === "past_due")
+  );
+}
+
+/** The plan whose allowances and features apply right now. */
+export function effectivePlan(user: Pick<User, "plan" | "subscriptionStatus">): PlanId {
+  return hasPaidAccess(user) ? user.plan : "student";
 }
 
 async function loadUser(session: { id: string; email: string; name: string }): Promise<User> {
-  const { rows } = await pool.query<{ plan: PlanId; status: SubscriptionStatus }>(
-    "SELECT plan, status FROM subscription WHERE user_id = $1",
+  const { rows } = await pool.query<{
+    plan: PlanId;
+    status: SubscriptionStatus;
+    cancel_at_period_end: boolean;
+    current_period_end: Date | null;
+    stripe_customer_id: string | null;
+  }>(
+    "SELECT plan, status, cancel_at_period_end, current_period_end, stripe_customer_id FROM subscription WHERE user_id = $1",
     [session.id],
   );
+  const row = rows[0];
   return {
     id: session.id,
     email: session.email,
     name: session.name || null,
-    plan: rows[0]?.plan ?? "student",
-    subscriptionStatus: rows[0]?.status ?? "active",
+    plan: row?.plan ?? "student",
+    subscriptionStatus: row?.status ?? "active",
+    cancelAtPeriodEnd: row?.cancel_at_period_end ?? false,
+    currentPeriodEnd: row?.current_period_end?.toISOString() ?? null,
+    hasBillingAccount: Boolean(row?.stripe_customer_id),
+    isDemo: session.email.toLowerCase() === demoEmail(),
   };
 }
 

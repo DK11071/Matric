@@ -170,9 +170,15 @@ export default function HomePage() {
                   key={plan.id}
                   plan={plan}
                   action={
-                    <Link className={plan.featured ? "btn block" : "btn ghost block"} href={`/signup?plan=${plan.id}`}>
-                      {plan.cta}
-                    </Link>
+                    plan.purchasable ? (
+                      <Link className={plan.featured ? "btn block" : "btn ghost block"} href={`/signup?plan=${plan.id}`}>
+                        {plan.cta}
+                      </Link>
+                    ) : (
+                      <button className="btn ghost block" type="button" disabled>
+                        {plan.cta}
+                      </button>
+                    )
                   }
                 />
               ))}

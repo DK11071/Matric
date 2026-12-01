@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { NotConnectedNotice } from "@/components/NotConnectedNotice";
-import { requireUser } from "@/lib/auth";
+import { UsageMeter } from "@/components/UsageMeter";
+import { effectivePlan, requireUser } from "@/lib/auth";
 import { getPlan } from "@/lib/plans";
 import type { SelectionStatus } from "@/lib/selection-input";
-import { listSelections } from "@/lib/selections";
+import { getUsage, listSelections } from "@/lib/selections";
 
 export const metadata: Metadata = { title: "Dashboard" };
 
@@ -21,7 +22,8 @@ export default async function DashboardPage() {
   const state = await requireUser("/dashboard");
   const user = state.status === "signed-in" ? state.user : null;
   const selections = user ? await listSelections(user) : [];
-  const plan = user ? getPlan(user.plan) : undefined;
+  const plan = user ? getPlan(effectivePlan(user)) : undefined;
+  const usage = user ? await getUsage(user) : null;
 
   return (
     <>
@@ -64,11 +66,20 @@ export default async function DashboardPage() {
 
         <div className="panel">
           <h2>Your plan</h2>
-          <p className="label">{plan ? `${plan.name} · $${plan.price} ${plan.period}` : "Not logged in"}</p>
+          <p className="label">
+            {plan ? `${plan.name}${user?.isDemo ? " · demo access" : ` · $${plan.price} ${plan.period}`}` : "Not logged in"}
+          </p>
+          {usage && <UsageMeter usage={usage} />}
+          {user?.subscriptionStatus === "past_due" && (
+            <p className="form-error" role="alert">Your last payment failed. Update your card in Account to keep access.</p>
+          )}
           {plan ? (
             <ul className="plain">
               {plan.features.map((feature) => (
-                <li key={feature}>{feature}</li>
+                <li key={feature.text} className={feature.available === false ? "unavailable" : undefined}>
+                  {feature.text}
+                  {feature.available === false && <span className="soon">Not available yet</span>}
+                </li>
               ))}
             </ul>
           ) : (

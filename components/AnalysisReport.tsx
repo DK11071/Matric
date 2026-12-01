@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { PropertyChart, type ChartCandidate } from "@/components/PropertyChart";
 import { computeAnalysis, formatIndexTerms, formatNumber, formatRange, type ComputedCandidate } from "@/lib/analysis/compute";
 import { PROPERTIES, PROPERTY_KEYS, type PropertyKey } from "@/lib/analysis/properties";
@@ -27,7 +28,11 @@ function ScreeningBadge({ candidate }: { candidate: ComputedCandidate }) {
   );
 }
 
-export function AnalysisReport({ analysis }: { analysis: Analysis }) {
+/**
+ * Paid plans get the interactive chart and manufacturing checks. The server
+ * decides this, and free reports never receive the manufacturing notes.
+ */
+export function AnalysisReport({ analysis, paid }: { analysis: Analysis; paid: boolean }) {
   const computed = computeAnalysis(analysis);
   const byName = new Map(analysis.candidates.map((c) => [c.name, c]));
   // Colour slots follow the model's listing order, so they never change with ranking or axes.
@@ -202,7 +207,13 @@ export function AnalysisReport({ analysis }: { analysis: Analysis }) {
           indexGoal={computed.index.goal}
           indexUnit={computed.index.unit}
           reference={(top ?? recommended)?.name}
+          interactive={paid}
         />
+        {!paid && (
+          <p className="locked">
+            Switching chart axes is part of Designer. <Link href="/account">Upgrade</Link> to explore other properties.
+          </p>
+        )}
       </section>
 
       <section className="report-section" aria-labelledby="candidates">
@@ -221,8 +232,8 @@ export function AnalysisReport({ analysis }: { analysis: Analysis }) {
                       {c.name}
                     </h3>
                     <p className="label">
-                      {c.family} · Index {c.index ? formatNumber(c.index.mid) : "n/a"} · Manufacturing:{" "}
-                      {FEASIBILITY[source.manufacturing.feasibility]}
+                      {c.family} · Index {c.index ? formatNumber(c.index.mid) : "n/a"}
+                      {paid && <> · Manufacturing: {FEASIBILITY[source.manufacturing.feasibility]}</>}
                     </p>
                   </div>
                 </header>
@@ -249,7 +260,7 @@ export function AnalysisReport({ analysis }: { analysis: Analysis }) {
                 </div>
                 <dl className="considerations">
                   <dt>Manufacturing</dt>
-                  <dd>{source.manufacturing.notes}</dd>
+                  <dd>{paid ? source.manufacturing.notes : "Manufacturing checks are part of Designer."}</dd>
                   <dt>Cost</dt>
                   <dd>{source.cost}</dd>
                   <dt>Environmental</dt>

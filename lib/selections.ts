@@ -1,17 +1,11 @@
-import { hasPaidAccess, type User } from "@/lib/auth";
+import { effectivePlan, type User } from "@/lib/auth";
 import type { Analysis } from "@/lib/analysis/schema";
 import { pool } from "@/lib/db";
+import { estimateCostUsd, LIMITS, monthlyLimit } from "@/lib/limits";
+import { getPlan } from "@/lib/plans";
 import type { SelectionInput, SelectionStatus, SelectionSummary } from "@/lib/selection-input";
 
 // Every query below is scoped to the signed-in user's id.
-
-/** Analyses per rolling window, and per calendar month by plan. */
-export const LIMITS = {
-  burst: { count: 5, minutes: 10 },
-  monthly: { free: 25, paid: 300 },
-  /** A run older than this is treated as abandoned. */
-  staleRunMinutes: 6,
-};
 
 export type Project = {
   id: string;
@@ -85,6 +79,32 @@ export class LimitError extends Error {
   readonly status = 429;
 }
 
+export type Usage = {
+  /** Analyses started this calendar month (UTC). */
+  month: number;
+  monthlyLimit: number;
+  /** Demo account only: analyses started today (UTC) by anyone using it. */
+  today?: number;
+  dailyLimit?: number;
+};
+
+const USAGE_SQL = `SELECT
+   count(*) FILTER (WHERE status = 'running' AND started_at > now() - make_interval(mins => $2))::int AS running,
+   count(*) FILTER (WHERE started_at > now() - make_interval(mins => $3))::int AS burst,
+   count(*) FILTER (WHERE started_at >= date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')::int AS month,
+   count(*) FILTER (WHERE started_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')::int AS today
+ FROM selection_project WHERE user_id = $1`;
+
+type UsageRow = { running: number; burst: number; month: number; today: number };
+
+/** Counts runs started, including failed ones, so retries can't be used to exceed the allowance. */
+export async function getUsage(user: User): Promise<Usage> {
+  const { rows } = await pool.query<UsageRow>(USAGE_SQL, [user.id, LIMITS.staleRunMinutes, LIMITS.burst.minutes]);
+  const usage: Usage = { month: rows[0].month, monthlyLimit: monthlyLimit(effectivePlan(user)) };
+  if (user.isDemo) Object.assign(usage, { today: rows[0].today, dailyLimit: LIMITS.demoDaily });
+  return usage;
+}
+
 /**
  * Checks the user's limits and marks a run as started, atomically per user.
  * Creates a project when projectId is omitted; otherwise restarts that project.
@@ -96,25 +116,24 @@ export async function startRun(user: User, input: SelectionInput, projectId?: st
     // Serialises concurrent requests from the same user.
     await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [user.id]);
 
-    const { rows } = await client.query<{ running: number; burst: number; month: number }>(
-      `SELECT
-         count(*) FILTER (WHERE status = 'running' AND started_at > now() - make_interval(mins => $2))::int AS running,
-         count(*) FILTER (WHERE started_at > now() - make_interval(mins => $3))::int AS burst,
-         count(*) FILTER (WHERE started_at >= date_trunc('month', now()))::int AS month
-       FROM selection_project WHERE user_id = $1`,
-      [user.id, LIMITS.staleRunMinutes, LIMITS.burst.minutes],
-    );
+    const { rows } = await client.query<UsageRow>(USAGE_SQL, [user.id, LIMITS.staleRunMinutes, LIMITS.burst.minutes]);
     const usage = rows[0];
-    const monthly = hasPaidAccess(user) ? LIMITS.monthly.paid : LIMITS.monthly.free;
+    const plan = effectivePlan(user);
+    const monthly = monthlyLimit(plan);
     if (usage.running > 0) throw new LimitError("An analysis is already running. Wait for it to finish.");
+    if (user.isDemo && usage.today >= LIMITS.demoDaily) {
+      throw new LimitError(
+        `The shared demo account is limited to ${LIMITS.demoDaily} analyses a day, and today's are used up. Create a free account to keep going.`,
+      );
+    }
     if (usage.burst >= LIMITS.burst.count) {
       throw new LimitError(`You can run ${LIMITS.burst.count} analyses every ${LIMITS.burst.minutes} minutes. Try again shortly.`);
     }
     if (usage.month >= monthly) {
       throw new LimitError(
-        hasPaidAccess(user)
-          ? `You've reached ${monthly} analyses this month.`
-          : `The Student plan includes ${monthly} analyses a month. Upgrade for more.`,
+        plan === "student"
+          ? `The Student plan includes ${monthly} analyses a month, and you've used them. Upgrade to Designer for more.`
+          : `Your ${getPlan(plan)?.name ?? ""} plan includes ${monthly} analyses a month, and you've used them.`,
       );
     }
 
@@ -150,15 +169,24 @@ export async function startRun(user: User, input: SelectionInput, projectId?: st
 export async function completeRun(
   user: User,
   id: string,
-  result: { analysis: Analysis; model: string; usage: object; keepTitle: boolean },
+  result: { analysis: Analysis; model: string; usage: { inputTokens: number; outputTokens: number }; keepTitle: boolean },
 ): Promise<void> {
   await pool.query(
     `UPDATE selection_project
-     SET status = 'complete', result = $3, model = $4, usage = $5, error = NULL,
+     SET status = 'complete', result = $3, model = $4, usage = $5, cost_usd = $8, error = NULL,
          title = CASE WHEN $6 THEN title ELSE $7 END,
          completed_at = now(), updated_at = now()
      WHERE id = $1 AND user_id = $2`,
-    [id, user.id, JSON.stringify(result.analysis), result.model, JSON.stringify(result.usage), result.keepTitle, result.analysis.title.slice(0, 120)],
+    [
+      id,
+      user.id,
+      JSON.stringify(result.analysis),
+      result.model,
+      JSON.stringify(result.usage),
+      result.keepTitle,
+      result.analysis.title.slice(0, 120),
+      estimateCostUsd(result.model, result.usage),
+    ],
   );
 }
 

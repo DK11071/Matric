@@ -16,7 +16,8 @@ export async function signUpAction(_prev: FormState, formData: FormData): Promis
   const name = text(formData, "name");
   const email = text(formData, "email").toLowerCase();
   const password = formData.get("password");
-  const plan = getPlan(text(formData, "plan")) ?? getPlan("student")!;
+  const requested = getPlan(text(formData, "plan"));
+  const plan = requested?.purchasable ? requested : getPlan("student")!;
   const values = { name, email, plan: plan.id };
 
   const fields: Record<string, string> = {};

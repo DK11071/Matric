@@ -43,7 +43,10 @@ Then open http://localhost:3000.
 | `/account` | Profile, plan and billing |
 | `POST /api/selections` | Validates a brief, runs the analysis and saves it |
 | `POST /api/selections/[id]/run` | Runs a saved brief again |
+| `/billing/success`, `/billing/cancelled` | Return pages from Stripe Checkout |
 | `POST /api/checkout` | Starts Stripe checkout for a paid plan |
+| `POST /api/billing/portal` | Opens the Stripe customer portal |
+| `POST /api/stripe/webhook` | Stripe webhooks (signature verified) |
 
 ## AI materials selection
 
@@ -61,14 +64,44 @@ Then open http://localhost:3000.
   and 300 on paid plans (`lib/selections.ts`).
 - Property values are AI estimates of typical ranges, not certified data, and reports say so.
 
-## Integrations still to build
+## Plans, limits and billing
 
-Nothing below is faked. Until an integration is built, its entry point throws
-`NotConnectedError` (`lib/integrations.ts`), and the app shows a plain "isn't
-switched on yet" message.
+| Plan | Price | Analyses / month | Notes |
+| --- | --- | --- | --- |
+| Student | Free | 25 | For students; school email isn't verified yet |
+| Designer | $19 / month | 100 | Interactive charts, manufacturing checks, printable reports |
+| Team | $49 / seat / month | 300 per seat | Not purchasable yet; collaboration isn't built |
 
-**Stripe checkout** (`lib/billing.ts`)
-- Implement `createCheckoutSession()` using the price IDs from the environment
-  and return the session URL. The account page redirects to it.
-- Add a webhook route that verifies `STRIPE_WEBHOOK_SECRET` and updates the user's
-  row in `subscription`. Don't trust the redirect back from Stripe alone.
+- **Limits** live in `lib/limits.ts` and can be overridden with `MATRIC_LIMIT_*` environment
+  variables. Every run counts (failed runs included), one runs at a time per user, and there's a
+  burst limit of 5 per 10 minutes. The shared demo account is capped at 10 a day.
+- **Cost tracking:** each completed analysis stores token usage and an estimated cost.
+  `npm run usage:report [days]` prints totals by day, model and plan, with no user details.
+- **Checkout** (`POST /api/checkout`) sends only a plan id; the server picks the Stripe price,
+  checks it matches the plan, refuses existing subscribers (409), and reuses an open session.
+- **Webhooks** (`POST /api/stripe/webhook`) verify Stripe's signature, record each event id once
+  (`stripe_event`), and re-read the customer's subscriptions from Stripe. Duplicate and
+  out-of-order events can't leave the database wrong.
+- **Access** comes from the synced `subscription` row: `active`, `trialing` and `past_due`
+  (while Stripe retries) are paid; `unpaid`, `incomplete`, `canceled` and expired are free.
+  The `/billing/success` page verifies the session with Stripe before saying anything.
+- **Billing portal** (`POST /api/billing/portal`) lets subscribers update cards, see invoices
+  and cancel at period end. Configure it in Stripe under Settings > Billing > Customer portal.
+- **Demo account** shows Team access for demonstration. It can't open checkout or the portal.
+
+### Local webhook testing
+
+```bash
+stripe listen --api-key "$STRIPE_SECRET_KEY" --forward-to localhost:3000/api/stripe/webhook \
+  --events checkout.session.completed,customer.subscription.created,customer.subscription.updated,customer.subscription.deleted,invoice.paid,invoice.payment_failed
+```
+
+Put the printed signing secret in `.env.local` as `STRIPE_WEBHOOK_SECRET`.
+
+### Going live (not enabled)
+
+1. In Stripe live mode, recreate the Designer and Team prices and the customer portal settings.
+2. Add a live webhook endpoint for the production URL with the same events.
+3. In Vercel **Production** only: set the live `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`,
+   `STRIPE_PRICE_*`, and `STRIPE_LIVE_PAYMENTS_APPROVED=true`. Without that flag, live keys are refused.
+4. Make one real purchase and refund it before announcing.
